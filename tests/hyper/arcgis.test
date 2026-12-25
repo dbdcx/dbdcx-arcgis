@@ -1,0 +1,18 @@
+# The fields of a layer are the columns
+query tsv NNN
+SELECT name, size, geometry::geography IS NOT NULL
+FROM read_arcgis('${server}/rest/services/Fake/FeatureServer/0', bbox => '1.5,0,3.5,20')
+ORDER BY 1
+----
+feature 2	1	true
+feature 3	1.5	true
+
+# Several pages
+query N
+SELECT count(*) FROM read_arcgis('${server}/rest/services/Fake/FeatureServer/0', max_features => 1100)
+----
+1100
+
+# The service has several layers
+statement error 42P13 user
+SELECT * FROM read_arcgis('${server}/rest/services/Fake/FeatureServer')

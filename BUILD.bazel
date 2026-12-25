@@ -1,0 +1,94 @@
+load("@dbdcx//bazel:defs.bzl", "clippy_test", "dbdcx_browser_test", "dbdcx_hyper_test", "dbdcx_rust", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+exports_files([
+    "Cargo.lock",
+    "rustfmt.toml",
+])
+
+DEPS = [
+    "@crates//:futures",
+    "@crates//:serde",
+    "@crates//:serde_json",
+]
+
+# The extension: arcgis.wasm
+dbdcx_rust(
+    name = "arcgis",
+    srcs = glob(["src/**/*.rs"]),
+    logos = glob(["logo/*.svg"]),
+    # Answers and columns stay in memory. Hosts can give less
+    max_memory_bytes = 512 * 1024 * 1024,
+    deps = DEPS,
+)
+
+# The extension on dbdcx-driver, which answers its requests
+rust_test(
+    name = "read_test",
+    srcs = [
+        "tests/fake.rs",
+        "tests/read.rs",
+    ],
+    crate_root = "tests/read.rs",
+    data = [":arcgis"],
+    env = {"EXTENSION_WASM": "$(rootpath :arcgis)"},
+    deps = [
+        "@crates//:serde_json",
+        "@dbdcx//packages/dbdcx-driver:dbdcx_driver",
+        "@dbdcx//packages/dbdcx-rust:dbdcx",
+    ],
+)
+
+# The fake ArcGIS server over HTTP, for the browser tests
+rust_binary(
+    name = "server",
+    testonly = True,
+    srcs = [
+        "tests/fake.rs",
+        "tests/server.rs",
+    ],
+    crate_root = "tests/server.rs",
+    deps = ["@crates//:serde_json"],
+)
+
+# The extension in browsers: browser_test_chromium, browser_test_firefox and browser_test_webkit
+dbdcx_browser_test(
+    name = "browser_test",
+    srcs = ["tests/browser.mjs"],
+    extension = ":arcgis",
+    server = ":server",
+)
+
+# SQL on the extension in Hyper: hyper_test_chromium
+dbdcx_hyper_test(
+    name = "hyper_test",
+    srcs = glob(["tests/hyper/*.test"]),
+    extension = ":arcgis",
+    server = ":server",
+)
+
+# Not the default `**`, which follows the bazel-* links at the root
+rustfmt_test(srcs = glob([
+    "src/**/*.rs",
+    "tests/**/*.rs",
+]))
+
+# The sources as a native library, only for the unit tests and clippy
+rust_library(
+    name = "arcgis_native",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    deps = DEPS + ["@dbdcx//packages/dbdcx-rust:dbdcx"],
+)
+
+rust_test(
+    name = "unit_test",
+    crate = ":arcgis_native",
+)
+
+clippy_test(deps = [
+    ":arcgis_native",
+    ":read_test",
+    ":server",
+    ":unit_test",
+])

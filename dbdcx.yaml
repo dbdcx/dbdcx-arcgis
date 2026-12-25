@@ -1,0 +1,40 @@
+name: arcgis
+title: ArcGIS
+description: >
+  Reads the features of any layer of an ArcGIS FeatureServer or MapServer. The fields of the layer are the columns.
+version: 0.0.1
+logo:
+  light_theme: logo/light.svg
+  dark_theme: logo/dark.svg
+  monochrome: logo/monochrome.svg
+
+functions:
+  - name: read_arcgis
+    kind: table
+    description: >
+      The features of a layer: read_arcgis(url, bbox, where, max_features). The bbox is west,south,east,north in
+      degrees, and where an ArcGIS WHERE clause. The geometry is WKT.
+    parameters:
+      - name: url
+        type: varchar
+      - name: bbox
+        type: varchar
+        optional: true
+      - name: where
+        type: varchar
+        optional: true
+      - name: max_features
+        type: bigint
+        optional: true
+
+examples:
+  - title: States
+    description: The first states of a layer of the U.S. Census Bureau.
+    function: read_arcgis
+    statements:
+      - |
+        SELECT "NAME", "STUSAB", geometry::geography
+        FROM read_arcgis(
+          'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/0',
+          max_features => 5
+        )
