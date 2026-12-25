@@ -2,7 +2,7 @@ name: arcgis
 title: ArcGIS
 description: >
   Reads the features of any layer of an ArcGIS FeatureServer or MapServer. The fields of the layer are the columns.
-version: 0.0.1
+version: 0.0.2
 logo:
   light_theme: logo/light.svg
   dark_theme: logo/dark.svg
