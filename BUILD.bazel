@@ -16,7 +16,6 @@ DEPS = [
 dbdcx_rust(
     name = "arcgis",
     srcs = glob(["src/**/*.rs"]),
-    logos = glob(["logo/*.svg"]),
     # Answers and columns stay in memory. Hosts can give less
     max_memory_bytes = 512 * 1024 * 1024,
     deps = DEPS,
