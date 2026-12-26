@@ -79,7 +79,7 @@ pub async fn read(columns: &[Column], mut pages: Pages, limit: usize, worker: &m
         features.truncate(limit - rows);
         rows += features.len();
         for part in parts(&features) {
-            worker.emit_rows(&value::rows(&parse(part)?, columns)?).await?;
+            worker.yield_rows(&value::rows(&parse(part)?, columns)?).await?;
             worker.progress(part.len() as u64);
         }
     }
