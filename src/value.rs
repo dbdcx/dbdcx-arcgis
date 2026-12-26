@@ -36,7 +36,7 @@ pub fn schema(columns: &[Column]) -> Schema {
             Type::Integer => DataType::Int32,
             Type::Double => DataType::Float64,
             Type::Date => DataType::Date32,
-            Type::Timestamp => DataType::Timestamp(TimeUnit::Microsecond, None),
+            Type::Timestamp => DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
             Type::Geometry => DataType::Utf8,
         };
         Field::new(name.to_string(), data_type, true)
@@ -85,9 +85,10 @@ pub fn rows(records: &[Value], columns: &[Column]) -> Result<RecordBatch, Error>
             )),
             Type::Double => Arc::new(Float64Array::from_iter(values.map(|value| value?.as_f64()))),
             Type::Date => Arc::new(Date32Array::from_iter(values.map(|value| date(value?.as_str()?)))),
-            Type::Timestamp => Arc::new(TimestampMicrosecondArray::from_iter(
-                values.map(|value| value?.as_i64()?.checked_mul(1000)),
-            )),
+            Type::Timestamp => Arc::new(
+                TimestampMicrosecondArray::from_iter(values.map(|value| value?.as_i64()?.checked_mul(1000)))
+                    .with_timezone("UTC"),
+            ),
             Type::Geometry => Arc::new(StringArray::from_iter(
                 records.iter().map(|record| geometry::from_geojson(&record["geometry"])),
             )),

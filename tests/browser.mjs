@@ -16,7 +16,7 @@ export default ({ run, server, assert, assertEqual }) => {
         });
 
         it('reads ranges of ids from a server without offsets', async () => {
-            const { rows } = await layer('/1', '2.5,0,9.5,20');
+            const { rows } = await layer('/1', null, 'OBJECTID <= 9');
             assertEqual(rows.map(([id, name]) => [Number(id), name]), [3, 6, 9].map(id => [id, `feature ${id}`]), 'rows');
         });
     });

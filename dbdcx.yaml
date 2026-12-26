@@ -12,13 +12,13 @@ functions:
   - name: read_arcgis
     kind: table
     description: >
-      The features of a layer: read_arcgis(url, bbox, where, max_features). The bbox is west,south,east,north in
+      The features of a layer: read_arcgis(url, bbox, where, max_features). The bbox is ARRAY[west, south, east, north] in
       degrees, and where an ArcGIS WHERE clause. The geometry is WKT.
     parameters:
       - name: url
         type: varchar
       - name: bbox
-        type: varchar
+        type: {name: array, element: double}
         optional: true
       - name: where
         type: varchar

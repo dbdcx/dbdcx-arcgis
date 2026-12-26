@@ -20,11 +20,11 @@ quotes: `"where" => @TX@`.
 | Argument | Type | |
 | --- | --- | --- |
 | `url` | varchar | The URL of a layer, `…/FeatureServer/0` or `…/MapServer/0`, or of a service with a single layer |
-| `bbox` | varchar | `west,south,east,north` in degrees. By default everything |
+| `bbox` | double[] | `ARRAY[west, south, east, north]` in degrees. By default everything |
 | `where` | varchar | An ArcGIS WHERE clause on the fields |
 | `max_features` | bigint | The most features to return. By default all |
 
-The columns are the fields of the layer and `geometry`, WKT that SQL casts: `geometry::geography`. Dates are timestamps.
+The columns are the fields of the layer and `geometry`, WKT that SQL casts: `geometry::geography`. Dates are timestamps with time zone.
 
 ## Access
 

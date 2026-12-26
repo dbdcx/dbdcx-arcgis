@@ -4,6 +4,9 @@
 //! that, by ranges of the ids of the features. No page asks for more than the server returns, so no feature is missing.
 
 use dbdcx::Error;
+use dbdcx::arrow_array::Array;
+use dbdcx::arrow_array::cast::AsArray;
+use dbdcx::arrow_array::types::Float64Type;
 use dbdcx::arrow_buffer::Buffer;
 use dbdcx::functions::{Description, Function, HostContext, Metadata, RunContext, Unit, Work, Worker};
 use serde::de::DeserializeOwned;
@@ -20,6 +23,7 @@ use crate::value::{self, Column, Type};
 struct Plan {
     layer: String,
     filter: String,
+    /// Set by the execution, because SQL computes arrays after planning
     bbox: Option<String>,
     columns: Vec<Column>,
     /// The field with the ids of the features
@@ -154,10 +158,6 @@ impl Plan {
     async fn new(metadata: &Metadata, host: HostContext) -> Result<Self, Error> {
         let text = |position| Ok::<_, Error>(metadata.optional_string_argument(position)?.filter(|t| !t.is_empty()));
         let url = metadata.string_argument(0)?;
-        let bbox = text(1)?;
-        if let Some(bbox) = &bbox {
-            check_bbox(bbox)?;
-        }
         let limit = metadata.optional_integer_argument(3)?.map(u64::try_from).transpose();
         let limit = limit.map_err(|_| "max_features must be >= 0")?;
         let layer = layer_url(host, &url).await?;
@@ -194,7 +194,7 @@ impl Plan {
         Ok(Self {
             layer,
             filter: text(2)?.unwrap_or_else(|| "1=1".into()),
-            bbox,
+            bbox: None,
             columns,
             id,
             page: page.min(description.max_record_count.filter(|count| *count > 0).unwrap_or(page)),
@@ -249,16 +249,26 @@ impl Plan {
     }
 }
 
-/// `west,south,east,north` in degrees.
-fn check_bbox(text: &str) -> Result<(), Error> {
-    let numbers: Option<Vec<f64>> = text.split(',').map(|part| part.trim().parse().ok()).collect();
-    match numbers.as_deref() {
-        Some([west, south, east, north]) if west < east && south < north => Ok(()),
-        _ => {
-            let expected = "'west,south,east,north' in degrees, west < east and south < north";
-            Err(Error::new(format!("bbox must be {expected}, not '{text}'")))
+/// `west,south,east,north` of a bbox in degrees.
+fn envelope(bbox: &[Option<f64>]) -> Result<String, Error> {
+    match bbox {
+        [Some(west), Some(south), Some(east), Some(north)] if west < east && south < north => {
+            Ok(format!("{west},{south},{east},{north}"))
         }
+        _ => Err(Error::new(
+            "bbox must be ARRAY[west, south, east, north] in degrees, west < east and south < north",
+        )),
     }
+}
+
+/// The argument `bbox`; None if it is NULL.
+fn bbox(metadata: &Metadata) -> Result<Option<String>, Error> {
+    let argument = metadata.constant_argument(1)?;
+    if argument.is_null(0) {
+        return Ok(None);
+    }
+    let numbers = argument.as_list::<i32>().value(0);
+    envelope(&numbers.as_primitive::<Float64Type>().iter().collect::<Vec<_>>()).map(Some)
 }
 
 pub struct ReadArcgis;
@@ -275,6 +285,9 @@ impl Function for ReadArcgis {
 
     async fn run(metadata: &Metadata, cx: &mut RunContext) -> Result<(), Error> {
         let plan = metadata.plan_data().ok_or("the call was not planned")?;
+        let mut plan: Plan = serde_json::from_slice(plan).map_err(|e| Error::new(e.to_string()))?;
+        plan.bbox = bbox(metadata)?;
+        let plan = serde_json::to_vec(&plan).map_err(|e| Error::new(e.to_string()))?;
         cx.yield_work(Work::new(read).constant_state(plan).produces_output())
             .await?;
         Ok(())

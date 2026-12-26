@@ -3,11 +3,11 @@
 mod fake;
 
 use std::cell::RefCell;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use dbdcx::arrow_array::cast::AsArray;
-use dbdcx::arrow_array::types::Int64Type;
-use dbdcx::arrow_array::{Array, RecordBatch};
+use dbdcx::arrow_array::types::{Float64Type, Int64Type};
+use dbdcx::arrow_array::{Array, ListArray, RecordBatch};
 use dbdcx::arrow_schema::DataType;
 use dbdcx_driver::{Argument, Call, Extension, Host, HttpRequest, HttpResponse, Kind, Output, Result};
 
@@ -57,6 +57,13 @@ fn respond(status: u16, body: impl Into<Vec<u8>>) -> HttpResponse {
 
 fn text(text: &str) -> Argument {
     Argument::Text(text.into())
+}
+
+fn bbox(numbers: &[f64]) -> Argument {
+    let numbers = numbers.iter().copied().map(Some);
+    Argument::Constant(Arc::new(ListArray::from_iter_primitive::<Float64Type, _, _>([Some(
+        numbers,
+    )])))
 }
 
 fn run(function: &str, arguments: impl Into<Vec<Argument>>, host: &dyn Host) -> Result<Output> {
@@ -129,7 +136,7 @@ fn reads_any_layer() {
 fn filters_and_limits_layers() {
     for layer in ["/0", "/1"] {
         let ids = |options: Vec<Argument>| column(&read_layer(layer, options).0.unwrap(), "OBJECTID");
-        assert_eq!(ids(vec![text("2.5,0,6.5,20")]).last().unwrap(), "6", "{layer}");
+        assert_eq!(ids(vec![bbox(&[2.5, 0.0, 6.5, 20.0])]).last().unwrap(), "6", "{layer}");
         assert_eq!(
             ids(vec![Argument::Null, text("OBJECTID <= 9")]).last().unwrap(),
             "9",
@@ -169,7 +176,7 @@ fn explains_what_is_no_layer() {
             vec![Argument::Null, text("nonsense")],
             "'where' clause is invalid.",
         ),
-        ("/0", vec![text("1")], "bbox must be"),
+        ("/0", vec![bbox(&[1.0])], "bbox must be"),
         (
             "/0",
             vec![Argument::Null, Argument::Null, Argument::Integer(-1)],

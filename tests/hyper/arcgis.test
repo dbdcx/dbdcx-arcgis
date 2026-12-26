@@ -1,11 +1,19 @@
 # The fields of a layer are the columns
 query tsv NNN
 SELECT name, size, geometry::geography IS NOT NULL
-FROM read_arcgis('${server}/rest/services/Fake/FeatureServer/0', bbox => '1.5,0,3.5,20')
+FROM read_arcgis('${server}/rest/services/Fake/FeatureServer/0', bbox => ARRAY[1.5, 0, 3.5, 20])
 ORDER BY 1
 ----
 feature 2	1	true
 feature 3	1.5	true
+
+# A server without offsets
+query tsv N
+SELECT name FROM read_arcgis('${server}/rest/services/Fake/FeatureServer/1', bbox => ARRAY[2.5, 0, 9.5, 20]) ORDER BY 1
+----
+feature 3
+feature 6
+feature 9
 
 # Several pages
 query N
