@@ -17,15 +17,22 @@ functions:
     parameters:
       - name: url
         type: varchar
+        description: >
+          The URL of a layer, e.g. https://…/FeatureServer/0 or https://…/MapServer/0, or of a service with a single
+          layer.
       - name: bbox
         type: {name: array, element: double}
         optional: true
+        description: >
+          The area as ARRAY[west, south, east, north] in degrees of longitude and latitude. Without it, everything.
       - name: where
         type: varchar
         optional: true
+        description: An ArcGIS WHERE clause on the fields of the layer. Without it, all features.
       - name: max_features
         type: bigint
         optional: true
+        description: The most features to return. Without it, all.
 
 examples:
   - title: States
