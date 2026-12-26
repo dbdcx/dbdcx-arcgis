@@ -5,7 +5,7 @@
 
 use dbdcx::Error;
 use dbdcx::arrow_buffer::Buffer;
-use dbdcx::functions::{Description, Function, HostContext, Metadata, RunContext, TableWork, Unit, Worker};
+use dbdcx::functions::{Description, Function, HostContext, Metadata, RunContext, Unit, Work, Worker};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -275,7 +275,7 @@ impl Function for ReadArcgis {
 
     async fn run(metadata: &Metadata, cx: &mut RunContext) -> Result<(), Error> {
         let plan = metadata.plan_data().ok_or("the call was not planned")?;
-        cx.yield_work(TableWork::new(read).constant_state(plan).produces_output())
+        cx.yield_work(Work::new(read).constant_state(plan).produces_output())
             .await?;
         Ok(())
     }
