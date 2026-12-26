@@ -1,20 +1,20 @@
 //! Reads the features of a layer of an ArcGIS server, whose query returns pages of GeoJSON.
 
-use std::collections::HashMap;
-
 use dbdcx::Error;
 use dbdcx::functions::Worker;
 use dbdcx::runtime::logging::Level;
 use serde::Deserialize;
-use serde_json::json;
 use serde_json::value::RawValue;
+use serde_json::{Value, json};
 
-use crate::geometry;
 use crate::http::{self, log};
 use crate::pages::Pages;
-use crate::value::{BatchBuilder, Cell, Column, Type};
+use crate::value::{self, Column};
 
-/// A page. Its features are parsed one by one, so only their text is in memory.
+/// The text of the records per output, which must not exceed 16 MiB. As Arrow they are not larger.
+const PART_BYTES: usize = 4 * 1024 * 1024;
+
+/// A page, with the texts of its features.
 #[derive(Deserialize)]
 struct Page<'a> {
     #[serde(borrow)]
@@ -34,16 +34,8 @@ struct PageProperties {
     more: bool,
 }
 
-#[derive(Deserialize)]
-struct Feature<'a> {
-    #[serde(borrow)]
-    properties: Option<HashMap<String, &'a RawValue>>,
-    #[serde(borrow)]
-    geometry: Option<&'a RawValue>,
-}
-
 /// The features of a page, and whether there are more.
-fn parse(body: &[u8]) -> Result<(Vec<&RawValue>, bool), Error> {
+fn parse_page(body: &[u8]) -> Result<(Vec<&RawValue>, bool), Error> {
     let error = |problem| Error::new(format!("{problem}: {}", http::excerpt(body)));
     let page: Page = serde_json::from_slice(body).map_err(|_| error("the server did not answer GeoJSON"))?;
     if page.error.is_some() {
@@ -56,45 +48,40 @@ fn parse(body: &[u8]) -> Result<(Vec<&RawValue>, bool), Error> {
     ))
 }
 
-/// The values of a feature, in the order of the columns.
-fn cells<'a>(feature: &'a RawValue, columns: &[Column]) -> Result<Vec<Cell<'a>>, Error> {
-    let feature: Feature = serde_json::from_str(feature.get()).map_err(|e| Error::new(e.to_string()))?;
-    let properties = feature.properties.unwrap_or_default();
-    let value = |(name, kind): &Column| {
-        if *kind == Type::Geometry {
-            return feature
-                .geometry
-                .and_then(|value| geometry::from_geojson(value.get()))
-                .map(Into::into);
+/// Splits features into parts whose rows fit into an output. They are parsed part by part, because values take several
+/// times the memory of their text.
+fn parts<'a>(features: &'a [&'a RawValue]) -> impl Iterator<Item = &'a [&'a RawValue]> {
+    let mut bytes = 0;
+    features.chunk_by(move |feature, _| {
+        bytes += feature.get().len();
+        let fits = bytes < PART_BYTES;
+        if !fits {
+            bytes = 0;
         }
-        let name: &str = name;
-        match properties.get(name)?.get() {
-            "null" => None,
-            text if text.starts_with('"') => serde_json::from_str::<String>(text).ok().map(Into::into),
-            number => Some(number.into()),
-        }
-    };
-    Ok(columns.iter().map(value).collect())
+        fits
+    })
+}
+
+/// The values of a part.
+fn parse(part: &[&RawValue]) -> Result<Vec<Value>, Error> {
+    let values = part.iter().map(|feature| serde_json::from_str(feature.get()));
+    values.collect::<Result<_, _>>().map_err(|e| Error::new(e.to_string()))
 }
 
 /// Emits the features of the pages, at most `limit`.
 pub async fn read(columns: &[Column], mut pages: Pages, limit: usize, worker: &mut Worker) -> Result<(), Error> {
-    let mut batch = BatchBuilder::new(columns);
     let mut rows = 0;
     while rows < limit
         && let Some(body) = pages.next().await?
     {
-        let (mut features, more) = parse(&body)?;
+        let (mut features, more) = parse_page(&body)?;
         pages.count(features.len() as u64, more);
         features.truncate(limit - rows);
         rows += features.len();
-        for feature in features {
-            batch.add(cells(feature, columns)?);
-            if batch.is_full() {
-                batch.emit(worker).await?;
-            }
+        for part in parts(&features) {
+            worker.emit_rows(&value::rows(&parse(part)?, columns)?).await?;
+            worker.progress(part.len() as u64);
         }
-        batch.emit(worker).await?;
     }
     log(Level::Trace, "read", json!({"rows": rows}));
     Ok(())
@@ -106,7 +93,7 @@ mod tests {
 
     #[test]
     fn pages_say_whether_there_are_more() {
-        let page = |body: &str| parse(body.as_bytes()).map(|(features, more)| (features.len(), more));
+        let page = |body: &str| parse_page(body.as_bytes()).map(|(features, more)| (features.len(), more));
         assert_eq!(page(r#"{"features": [{}, {}]}"#).unwrap(), (2, false));
         assert_eq!(
             page(r#"{"features": [], "exceededTransferLimit": true}"#).unwrap(),
@@ -127,20 +114,11 @@ mod tests {
     }
 
     #[test]
-    fn features_have_properties_and_a_geometry() {
-        let json = r#"{"geometry": {"type": "Point", "coordinates": [1, 2]},
-            "properties": {"a": "\u00e4", "b": 1.5, "c": null}}"#;
-        let feature: &RawValue = serde_json::from_str(json).unwrap();
-        let columns = [
-            ("a", Type::Varchar),
-            ("b", Type::Varchar),
-            ("c", Type::Varchar),
-            ("d", Type::Varchar),
-            ("geometry", Type::Geometry),
-        ];
-        let columns = columns.map(|(name, kind)| (name.to_owned(), kind));
-        let cells = cells(feature, &columns).unwrap();
-        let expected = [Some("ä"), Some("1.5"), None, None, Some("POINT (1 2)")];
-        assert_eq!(cells.iter().map(|cell| cell.as_deref()).collect::<Vec<_>>(), expected);
+    fn parts_have_a_few_megabytes() {
+        let json = format!("\"{}\"", "x".repeat(PART_BYTES / 2));
+        let feature: &RawValue = serde_json::from_str(&json).unwrap();
+        let sizes = |count: usize| parts(&vec![feature; count]).map(<[_]>::len).collect::<Vec<_>>();
+        assert!(sizes(0).is_empty());
+        assert_eq!(sizes(5), [2, 2, 1]);
     }
 }

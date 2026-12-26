@@ -48,7 +48,10 @@ crate.spec(
     version = "1",
 )
 crate.spec(
-    features = ["raw_value"],
+    features = [
+        "float_roundtrip",
+        "raw_value",
+    ],
     package = "serde_json",
     version = "1",
 )

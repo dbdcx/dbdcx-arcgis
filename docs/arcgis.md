@@ -35,7 +35,7 @@ other origins (CORS).
 
 Planning reads the description of the layer. Execution asks for pages of GeoJSON, by offset, first for one page, then for 2
 and 4 at a time, until a page is not full and the server does not say that there is more. Servers that cannot skip features
-are asked for the ids of all features first, then for ranges of them. Features are parsed one by one.
+are asked for the ids of all features first, then for ranges of them. Features are parsed a few MB at a time.
 
 Requests are sent up to 3 times if they fail or the server answers 500, 502, 503 or 504. Events for the log of the host are
 `read`, with the `rows`, and `retry`, with the `url` and the `status`.

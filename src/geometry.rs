@@ -1,29 +1,25 @@
 //! Geometries as WKT, from GeoJSON.
 
-use serde::Deserialize;
-use serde_json::value::RawValue;
+use std::fmt::Write;
 
-#[derive(Deserialize)]
-struct GeoJson<'a> {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(borrow)]
-    coordinates: Option<&'a RawValue>,
-    #[serde(borrow)]
-    geometries: Option<Vec<&'a RawValue>>,
-}
+use serde_json::Value;
 
 /// The WKT of a GeoJSON geometry; None for null, for one without coordinates and for what is no geometry.
-pub fn from_geojson(json: &str) -> Option<String> {
-    let geometry: GeoJson = serde_json::from_str(json).ok()?;
-    if let Some(geometries) = geometry.geometries {
-        let geometries: Vec<_> = geometries.iter().filter_map(|part| from_geojson(part.get())).collect();
-        return (!geometries.is_empty()).then(|| format!("GEOMETRYCOLLECTION ({})", geometries.join(", ")));
+pub fn from_geojson(geometry: &Value) -> Option<String> {
+    if let Some(parts) = geometry["geometries"].as_array() {
+        let parts: Vec<_> = parts.iter().filter_map(from_geojson).collect();
+        return (!parts.is_empty()).then(|| format!("GEOMETRYCOLLECTION ({})", parts.join(", ")));
     }
-    let coordinates = geometry.coordinates?.get();
-    let mut wkt = String::with_capacity(coordinates.len() + 24);
-    let dimensions = write_coordinates(coordinates, &mut wkt)?;
-    let kind = geometry.kind.to_ascii_uppercase();
+    let kind = geometry["type"].as_str()?.to_ascii_uppercase();
+    let coordinates = &geometry["coordinates"];
+    let mut position = coordinates;
+    while position[0].is_array() {
+        position = &position[0];
+    }
+    // The first position says how many coordinates all have
+    let dimensions = position.as_array()?.len().min(3);
+    let mut wkt = String::new();
+    write_coordinates(coordinates, dimensions, &mut wkt)?;
     let z = if dimensions > 2 { " Z" } else { "" };
     Some(match kind.as_str() {
         "POINT" => format!("{kind}{z} ({wkt})"),
@@ -32,43 +28,25 @@ pub fn from_geojson(json: &str) -> Option<String> {
     })
 }
 
-/// Rewrites nested arrays of coordinates: the innermost ones are positions, `1 2`, the others are in parentheses.
-/// Returns how many coordinates the first position has, at most 3. None without any or with other values than numbers.
-/// The input is valid JSON, and a polygon can have megabytes, so this does not parse it into arrays.
-fn write_coordinates(json: &str, wkt: &mut String) -> Option<usize> {
-    let mut dimensions = None;
-    let mut rest = json;
-    while let Some(first) = rest.chars().next() {
-        let tail = rest[first.len_utf8()..].trim_ascii_start();
-        rest = match first {
-            '[' if tail.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) => {
-                let (position, tail) = tail.split_once(']')?;
-                let numbers: Vec<_> = position.split(',').map(str::trim).collect();
-                let dimensions = *dimensions.get_or_insert(numbers.len().min(3));
-                if dimensions < 2 || numbers.len() < dimensions || numbers.iter().any(|n| n.parse::<f64>().is_err()) {
-                    return None;
-                }
-                wkt.push_str(&numbers[..dimensions].join(" "));
-                tail
-            }
-            '[' if tail.starts_with(']') => return None,
-            '[' => {
-                wkt.push('(');
-                tail
-            }
-            ']' => {
-                wkt.push(')');
-                tail
-            }
-            ',' => {
-                wkt.push_str(", ");
-                tail
-            }
-            _ if first.is_ascii_whitespace() => tail,
-            _ => return None,
-        };
+/// Writes a position, `1 2`, or a list of them or of lists, in parentheses. None if there is anything else.
+fn write_coordinates(coordinates: &Value, dimensions: usize, wkt: &mut String) -> Option<()> {
+    let items = coordinates.as_array()?;
+    if items.first()?.is_array() {
+        for (index, item) in items.iter().enumerate() {
+            wkt.push_str(if index == 0 { "(" } else { ", " });
+            write_coordinates(item, dimensions, wkt)?;
+        }
+        wkt.push(')');
+        return Some(());
     }
-    dimensions
+    if dimensions < 2 {
+        return None;
+    }
+    for (index, number) in items.get(..dimensions)?.iter().enumerate() {
+        let separator = if index == 0 { "" } else { " " };
+        write!(wkt, "{separator}{}", number.as_number()?).ok()?;
+    }
+    Some(())
 }
 
 #[cfg(test)]
@@ -100,7 +78,8 @@ mod tests {
             (r#"{"type":"Point","coordinates":[1]}"#, None),
             ("null", None),
         ] {
-            assert_eq!(from_geojson(json).as_deref(), wkt, "{json}");
+            let geometry = serde_json::from_str(json).unwrap();
+            assert_eq!(from_geojson(&geometry).as_deref(), wkt, "{json}");
         }
     }
 }

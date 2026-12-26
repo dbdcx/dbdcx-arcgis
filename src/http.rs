@@ -37,8 +37,7 @@ async fn send(host: HostContext, url: &str) -> Result<ResponseStream, Error> {
     let mut attempts = 1;
     loop {
         let url = target.as_str();
-        let request = Request { ..Request::get(url) };
-        let mut response = match host.http_stream(request).await {
+        let mut response = match host.http_stream(Request::get(url)).await {
             Ok(response) => response,
             Err(error) if error.0.ends_with("denied") => {
                 let origin = origin(url);
